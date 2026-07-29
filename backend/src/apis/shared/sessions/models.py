@@ -136,6 +136,16 @@ class PausedTurnSnapshot(BaseModel):
                     "Mantle turn targets the same region. None for non-Mantle turns and "
                     "snapshots written before the field existed.",
     )
+    agent_version: Optional[int] = Field(
+        default=None,
+        alias="agentVersion",
+        description="Agent snapshot version the paused turn resolved to (version-snapshots "
+                    "§4.2). Part of the cache key, so resume must replay it verbatim or the "
+                    "paused agent is orphaned under the original key and the resume fails "
+                    "with 'must resume from interrupt'. None on turns that ran no published "
+                    "version — a plain chat turn, an unpublished Agent, or the owner's own "
+                    "draft — and on snapshots written before the field existed.",
+    )
     captured_at: str = Field(..., alias="capturedAt", description="ISO 8601 timestamp when the turn paused")
     expires_at: str = Field(..., alias="expiresAt", description="ISO 8601 timestamp after which the snapshot is no longer valid for resume")
 

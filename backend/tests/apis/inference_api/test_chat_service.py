@@ -202,9 +202,45 @@ def test_create_cache_key_includes_skills_hash():
     k1 = service._create_cache_key(**base, skills_hash="aaa")
     k2 = service._create_cache_key(**base, skills_hash="bbb")
     assert k1 != k2
-    assert k1[-1] == "aaa"
-    # Default (chat) callers omit it → stable empty trailing element.
-    assert service._create_cache_key(**base)[-1] == ""
+    # Indexed from the front, not the back: ``agent_version`` now trails this element, and
+    # a negative index silently starts asserting the wrong field the next time the tuple
+    # grows. The count is the point of the assertion, so state it.
+    assert len(k1) == 12
+    assert k1[10] == "aaa"
+    # Default (chat) callers omit it → stable empty element.
+    assert service._create_cache_key(**base)[10] == ""
+
+
+def test_create_cache_key_includes_the_resolved_agent_version():
+    """Draft and published are two configurations for one agentId (§4.2).
+
+    Without this, promoting a new version keeps serving the old system prompt from a warm
+    agent — which presents as "my approved change didn't take effect", the worst possible
+    symptom because the record says it worked.
+
+    ⚠️ Defense in depth: a version's instructions already reach the key through
+    ``system_prompt``, so a promotion misses today anyway. This asserts the guard is
+    *explicit*, so the day instructions move out of the prompt it does not quietly vanish.
+    """
+    base = dict(
+        session_id="s",
+        user_id="u",
+        enabled_tools=["t"],
+        model_id="m",
+        inference_params={},
+        system_prompt=None,
+        caching_enabled=False,
+        provider="bedrock",
+        freshness_hash="f",
+        agent_type="chat",
+    )
+    assert service._create_cache_key(**base, agent_version=2) != service._create_cache_key(
+        **base, agent_version=3
+    )
+    # The owner's draft turn resolves no version, and must not collide with any published
+    # one — a draft and version 1 are different configurations.
+    assert service._create_cache_key(**base) != service._create_cache_key(**base, agent_version=1)
+    assert service._create_cache_key(**base)[-1] is None
 
 
 @pytest.mark.asyncio

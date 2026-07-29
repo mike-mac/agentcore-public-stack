@@ -61,6 +61,7 @@ def _create_cache_key(
     freshness_hash: str,
     agent_type: Optional[str],
     skills_hash: str = "",
+    agent_version: Optional[int] = None,
 ) -> Tuple:
     """
     Create a cache key for agent instances.
@@ -76,6 +77,20 @@ def _create_cache_key(
     granted skills, which `enabled_tools` does not capture — so without this an
     edit to a granted skill (or a role grant change) would serve a stale agent.
     Empty for chat turns with no skills, so the default path is unaffected.
+
+    `agent_version` is the resolved Agent snapshot (version-snapshots §4.2).
+    Draft and published are two distinct configurations for the same `agentId`,
+    and promoting a new version must not keep serving the old one from a warm
+    agent — "my approved change didn't take effect" is the bug that presents.
+
+    ⚠️ This is **defense in depth, not the only guard**. A version's instructions
+    already reach this key through `system_prompt` (they are appended to the base
+    prompt before `get_agent` is called), its bindings through `enabled_tools`,
+    and its model through `model_id` — so a promotion already misses today. The
+    version is included because that coverage is *incidental*: it holds only as
+    long as instructions keep flowing through the prompt, and the day someone
+    moves them into a separate cached block the key would silently stop
+    discriminating. `None` for every turn that resolves no version.
     """
     tools_hash = _hash_tools(enabled_tools)
 
@@ -96,6 +111,7 @@ def _create_cache_key(
         freshness_hash,
         agent_type or "chat",
         skills_hash,
+        agent_version,
     )
 
 
@@ -210,6 +226,7 @@ async def get_agent(
     mantle_region: Optional[str] = None,
     is_resume: bool = False,
     accessible_skill_ids: Optional[List[str]] = None,
+    agent_version: Optional[int] = None,
 ) -> BaseAgent:
     """
     Get or create agent instance with current configuration for session
@@ -274,6 +291,7 @@ async def get_agent(
         freshness_hash=freshness_hash,
         agent_type=agent_type,
         skills_hash=skills_hash,
+        agent_version=agent_version,
     )
 
     if not extra_tools and cache_key in _agent_cache:
@@ -342,8 +360,14 @@ async def get_agent(
     # "chat" turn now carries skills via the opt-in picker, and gating this on
     # the type would leave those snapshots blank and orphan the paused agent on
     # resume.
+    # The resolved Agent snapshot is stamped for the same reason as the skills set: it is
+    # part of the cache key, so a resume that cannot replay it rebuilds under a different
+    # key while the paused agent stays in the original slot — and the resume fails with
+    # "must resume from interrupt". Stamped unconditionally, including ``None``, so a turn
+    # that ran no version replays as no version rather than falling back to request state.
     if hasattr(agent, "_construction_snapshot"):
         agent._construction_snapshot["agent_type"] = resolved_agent_type
+        agent._construction_snapshot["agent_version"] = agent_version
         if resolved_agent_type != "voice" and accessible_skill_ids is not None:
             agent._construction_snapshot["enabled_skills"] = list(accessible_skill_ids)
 

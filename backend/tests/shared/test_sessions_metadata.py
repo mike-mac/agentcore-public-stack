@@ -943,6 +943,35 @@ class TestPausedTurnSnapshot:
         assert got.caching_enabled is True
 
     @pytest.mark.asyncio
+    async def test_agent_version_round_trips_including_none(self, sessions_metadata_table):
+        """The Agent snapshot version survives the pause (version-snapshots §4.2).
+
+        ``agent_version`` is part of the agent cache key, so a resume that cannot replay it
+        rebuilds under a different key while the paused agent stays in the original slot —
+        and the resume fails with "must resume from interrupt". The ``None`` half matters
+        just as much: a turn that ran no published version must replay as *no version*, not
+        fall back to resolving one afresh, because an admin may have promoted a new version
+        during the consent window.
+        """
+        from apis.shared.sessions.metadata import (
+            ensure_session_metadata_exists, set_paused_turn, get_paused_turn,
+        )
+        from apis.shared.sessions.models import PausedTurnSnapshot
+
+        await ensure_session_metadata_exists("s-ver", "u1")
+        await set_paused_turn("s-ver", "u1", PausedTurnSnapshot(
+            agentVersion=3, capturedAt="2026-04-25T00:00:00Z",
+            expiresAt="2026-04-25T01:00:00Z",
+        ))
+        assert (await get_paused_turn("s-ver", "u1")).agent_version == 3
+
+        await ensure_session_metadata_exists("s-none", "u1")
+        await set_paused_turn("s-none", "u1", PausedTurnSnapshot(
+            capturedAt="2026-04-25T00:00:00Z", expiresAt="2026-04-25T01:00:00Z",
+        ))
+        assert (await get_paused_turn("s-none", "u1")).agent_version is None
+
+    @pytest.mark.asyncio
     async def test_idempotent_overwrite(self, sessions_metadata_table):
         """Multiple OAuth interrupts in one turn share a single snapshot —
         re-writing replaces in place rather than accumulating."""

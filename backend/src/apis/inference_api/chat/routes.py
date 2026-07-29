@@ -1380,6 +1380,13 @@ async def invocations(request: InvocationRequest, current_user: User = Depends(g
     # request's skills AND force skill-mode (agent_type="skill") for the turn. None ⇒ the
     # Agent binds no skills ⇒ the request's agent_type/enabled_skills drive the turn.
     agent_skills_override = None
+    # Version snapshots (§4.2): the Agent snapshot this turn resolved to, threaded into the
+    # agent cache key so a promotion cannot be served from a warm agent. ``None`` for every
+    # turn that runs no published version — a plain chat turn with no Agent at all, an
+    # Agent with nothing published, and the owner running their own draft. It is declared
+    # here with its siblings because the block below is conditional: a plain chat turn
+    # never enters it, and reading an unset local at the ``get_agent`` call 500s the turn.
+    resolved_version = None
 
     logger.info(
         "Invocation request - processing with assistant context"
@@ -1394,6 +1401,10 @@ async def invocations(request: InvocationRequest, current_user: User = Depends(g
         from apis.shared.assistants.service import (
             get_assistant_with_access_check,
             mark_share_as_interacted,
+        )
+        from apis.shared.assistants.version_resolution import (
+            AgentVersionUnavailableError,
+            resolve_invocation_agent,
         )
         from apis.shared.sessions.messages import get_messages
         from apis.shared.sessions.metadata import (
@@ -1493,6 +1504,34 @@ async def invocations(request: InvocationRequest, current_user: User = Depends(g
         logger.info("Assistant instructions retrieved")
         logger.info("Assistant instructions length retrieved")
         logger.info("Assistant vector index retrieved")
+
+        # 2a. Version snapshots (§4) — decide WHICH configuration this caller runs.
+        #
+        # This is the seam the whole epic was built toward: everything below resolves
+        # against ``assistant``, so swapping in the published snapshot here changes what
+        # runs without touching binding resolution, the system prompt, or the harness.
+        #
+        # Everyone but the owner runs the reviewed snapshot; the owner runs their own draft
+        # so they can iterate before resubmitting. An Agent with nothing published (never
+        # submitted, private, or in review) returns unchanged — that is the common case and
+        # it behaves exactly as it did before this feature.
+        #
+        # ⚠️ Ordered *before* the access check's side effects below on purpose: it is not an
+        # access decision and must not be read as one. The caller was already admitted.
+        try:
+            assistant, resolved_version = await resolve_invocation_agent(assistant, user_id)
+        except AgentVersionUnavailableError as unavailable:
+            # A published Agent whose snapshot is missing fails the turn rather than
+            # falling back to the draft — the fallback would serve unreviewed instructions
+            # to a pinned user at exactly the moment something is already broken.
+            logger.error(f"Published version unavailable: {unavailable}")
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "This agent's published version could not be loaded. Please try again, "
+                    "or contact an administrator if it persists."
+                ),
+            ) from unavailable
 
         # Mark as viewed if this is a shared assistant (not owned)
         if assistant.owner_id != user_id:
@@ -1813,6 +1852,12 @@ async def invocations(request: InvocationRequest, current_user: User = Depends(g
                 mantle_api_mode=snapshot.mantle_api_mode,
                 mantle_region=snapshot.mantle_region,
                 agent_type=snapshot.agent_type,
+                # Replay the Agent snapshot the paused turn ran, for the same reason as
+                # enabled_skills below: it is in the cache key. A resume that resolved the
+                # version afresh could get a *different* one — an admin may have promoted
+                # a new version during the consent window — and would then orphan the
+                # paused agent. The snapshot wins on resume, as everything else here does.
+                agent_version=snapshot.agent_version,
                 is_resume=True,
                 # Resume must rebuild the SAME cache key the original turn used,
                 # or the paused agent is orphaned. New snapshots carry the
@@ -1991,6 +2036,7 @@ async def invocations(request: InvocationRequest, current_user: User = Depends(g
                 extra_tools=extra_tools,
                 is_resume=False,
                 accessible_skill_ids=effective_skill_ids,
+                agent_version=resolved_version,
             )
 
         # Resume requests must target interrupts that the cached agent
