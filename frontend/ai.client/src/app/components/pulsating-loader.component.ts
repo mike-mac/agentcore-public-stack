@@ -8,19 +8,19 @@ import {
 } from '@angular/core';
 
 /**
- * University-themed loading phrases for the typewriter effect
+ * Loading phrases for the typewriter effect
  */
 const LOADING_PHRASES = [
-  'Forming a hypothesis',
+  'Framing the problem',
   'Calculating',
   'Inferring',
   'Deriving',
   'Researching',
   'Analyzing data',
-  'Reviewing literature',
-  'Running experiments',
-  'Consulting the archives',
-  'Checking citations',
+  'Gathering context',
+  'Working through it',
+  'Consulting sources',
+  'Connecting the dots',
   'Cross-referencing',
   'Synthesizing findings',
   'Examining variables',
@@ -37,7 +37,7 @@ const LOADING_PHRASES = [
  * PulsatingLoaderComponent
  *
  * A loading indicator featuring a pulsing circle with expanding ring effect
- * and a typewriter-style text animation. The text cycles through university-themed
+ * and a typewriter-style text animation. The text cycles through a set of
  * loading phrases, typing in character by character, pausing, then deleting
  * before showing the next phrase.
  *
